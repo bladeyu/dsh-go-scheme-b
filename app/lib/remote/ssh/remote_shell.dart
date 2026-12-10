@@ -33,13 +33,25 @@ String redactRemoteTokens(String text) => text.replaceAll(RegExp(r'token=[^\s&#]
 /// Single-quotes [value] for POSIX sh.
 String shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
-/// `sh -lc '<script>'`: works under bash, zsh, fish and busybox accounts alike.
+/// Builds a command that runs [script] with `sh -l` **without ever putting the
+/// script text in the command line**.
+///
+/// The old form `sh -lc '<script>'` broke on Windows OpenSSH: sshd wraps the
+/// exec command through the account shell's own command-line parser (cmd.exe
+/// or MSYS2/cygwin argv rules), which mangles quotes and backslashes before
+/// `sh` ever sees them. A `printf '…\n'` lost its `\n`, and the `\` line
+/// continuation in the dsh-path search turned into `syntax error near
+/// unexpected token 'do'` / `unexpected EOF`. Quoting schemes cannot fix this
+/// because the damage happens before `sh` is invoked.
+///
+/// Base64 sidesteps argv entirely: the command contains only a fixed,
+/// quote-free scaffold and `[A-Za-z0-9+/=]` characters, which every shell
+/// passes through unchanged. `base64 -d` writes the original bytes to the
+/// stdin of `sh -l -s`, so the script is parsed by `sh` itself, not by the
+/// account shell. `-l` keeps login-profile PATH tweaks; `-s` reads stdin.
 String loginShell(String script) {
-  // Unlike POSIX sh, fish interprets \\ and \' inside single quotes. Keep
-  // both backslashes and quotes outside quoted spans so the account shell
-  // passes the same script to sh, including its nested trap quoting.
-  final escaped = script.replaceAllMapped(RegExp(r"['\\]"), (match) => "'\\${match[0]}'");
-  return "sh -lc '$escaped'";
+  final encoded = base64.encode(utf8.encode(script));
+  return "printf %s '$encoded' | base64 -d | sh -l -s";
 }
 
 /// Runs scripts with the local `/bin/sh` (tests, and a "remote" that is this

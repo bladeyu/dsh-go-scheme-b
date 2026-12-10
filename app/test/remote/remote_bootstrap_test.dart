@@ -4,6 +4,7 @@
 // prints the launch line, in a temp HOME. The SSH transport itself is covered
 // by live_ssh_test.dart (opt-in).
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/remote/link_status.dart';
@@ -136,7 +137,18 @@ DSHAPP url dsh web: http://127.0.0.1:51234/?token=launch-tok
 
     test('shQuote survives quotes', () {
       expect(shQuote("a'b"), "'a'\\''b'");
-      expect(loginShell('echo hi'), "sh -lc 'echo hi'");
+    });
+
+    test('loginShell carries the script as base64, never in argv', () {
+      const script = "printf 'DSHAPP home %s\\n' \"\$HOME\"\nfor c in a b \\\\\n  do echo \$c; done\n";
+      final command = loginShell(script);
+      expect(command, startsWith("printf %s '"));
+      expect(command, endsWith("' | base64 -d | sh -l -s"));
+      expect(command, isNot(contains('DSHAPP')));
+      expect(command, isNot(contains('for c in')));
+      final payload = command.substring("printf %s '".length, command.length - "' | base64 -d | sh -l -s".length);
+      expect(utf8.decode(base64.decode(payload)), script);
+      expect(RegExp(r'^[A-Za-z0-9+/=]+$').hasMatch(payload), isTrue);
     });
 
     test('start script always binds loopback with an OS-picked port', () {
